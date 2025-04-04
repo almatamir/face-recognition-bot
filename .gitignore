@@ -1,0 +1,12 @@
+# Ignore virtual environment
+venv/
+
+# Byte-compiled / cache
+__pycache__/
+*.py[cod]
+
+# Environment files
+.env
+
+# Mac system files
+.DS_Store
