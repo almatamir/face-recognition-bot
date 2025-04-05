@@ -16,7 +16,6 @@ from telegram_bot import (
 )
 
 def crop_face(image, encoding):
-    """Crop the face area from the image using face_recognition."""
     face_locations = face_recognition.face_locations(np.array(image))
     face_encodings = face_recognition.face_encodings(np.array(image), face_locations)
 
@@ -72,7 +71,7 @@ def calculate_clusters(encodings, n_clusters=None):
     clustering = AgglomerativeClustering(n_clusters=n_clusters, linkage='ward')
     return clustering.fit_predict(encodings)
 
-def distribute_points(tsne_result, min_distance=0.05, max_iterations=20):
+def distribute_points(tsne_result, clusters, min_distance=0.05, max_iterations=20):
     positions = tsne_result.copy()
     n_points = positions.shape[0]
 
@@ -82,12 +81,16 @@ def distribute_points(tsne_result, min_distance=0.05, max_iterations=20):
             for j in range(i + 1, n_points):
                 diff = positions[i] - positions[j]
                 dist = np.linalg.norm(diff)
-                if dist < min_distance:
+                if clusters[i] == clusters[j]:
+                    local_min_dist = min_distance * 0.7
+                else:
+                    local_min_dist = min_distance
+                if dist < local_min_dist:
                     if dist == 0:
                         direction = np.random.rand(2)
                     else:
                         direction = diff / dist
-                    shift = (min_distance - dist) * 0.2
+                    shift = (local_min_dist - dist) * 0.2
                     positions[i] += direction * shift
                     positions[j] -= direction * shift
                     moved = True
@@ -132,7 +135,7 @@ def plot_faces_tsne(encodings, images, labels, output_file="map.png"):
             for i, idx in enumerate(np.where(clusters == cluster_id)[0]):
                 reduced[idx] = reduced[idx] * 0.6 + centroid * 0.4
 
-    distributed = distribute_points(reduced, min_distance=0.08, max_iterations=15)
+    distributed = distribute_points(reduced, clusters, min_distance=0.08, max_iterations=15)
 
     plt.figure(figsize=(15, 15), dpi=150, facecolor='white')
     ax = plt.gca()
@@ -151,11 +154,11 @@ def plot_faces_tsne(encodings, images, labels, output_file="map.png"):
         image_ax.axis('off')
 
         label_ax = fig.add_axes([x, y - label_box_height - gap, box_size, label_box_height], anchor='NW')
-        label_ax.text(0.5, 0.5, label, ha='center', va='center', fontsize=7)
+        label_ax.text(0.5, 0.5, label, ha='center', va='center', fontsize=7, bbox=dict(facecolor='white', edgecolor='black', boxstyle='round,pad=0.2'))
         label_ax.axis('off')
         label_ax.set_facecolor('white')
 
-    plt.title("Face Similarity Map (similar faces are positioned closer)", fontsize=14)
+    plt.text(0.0, 1.02, "Face Similarity Map (similar faces are positioned closer)", fontsize=14, ha='left', transform=plt.gcf().transFigure)
     plt.axis('off')
     plt.tight_layout()
     plt.savefig(output_file, bbox_inches="tight", dpi=200, facecolor='white')
