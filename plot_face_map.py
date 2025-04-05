@@ -23,13 +23,15 @@ def load_all_encodings():
         images.append(placeholder)
         labels.append(name)
 
-    # Add celeb faces
+    # Add celeb faces with unique image for each encoding
     for celeb, enc_list in celeb_encodings.items():
-        for i, enc in enumerate(enc_list):
+        celeb_folder = os.path.join("celebs", celeb)
+        img_files = [f for f in os.listdir(celeb_folder) if f.lower().endswith(('.jpg', '.jpeg', '.png'))]
+        img_paths = [os.path.join(celeb_folder, f) for f in img_files]
+
+        for i, (enc, img_path) in enumerate(zip(enc_list, img_paths)):
             encodings.append(enc)
-            img_path = celeb_images[celeb]
-            img = Image.open(img_path)
-            img = img.convert("RGB")  # Ensure consistency
+            img = Image.open(img_path).convert("RGB")
             images.append(img)
             labels.append(f"{celeb}{i+1}")
 
@@ -46,15 +48,20 @@ def plot_faces_tsne(encodings, images, labels, output_file="map.png"):
     tsne = TSNE(n_components=2, perplexity=perplexity, random_state=42)
     reduced = tsne.fit_transform(encodings)
 
+    # Normalize TSNE output to [0, 1] for better plotting
+    x_min, x_max = reduced.min(0), reduced.max(0)
+    reduced = (reduced - x_min) / (x_max - x_min)
+
     plt.figure(figsize=(6, 6), dpi=100)
     ax = plt.gca()
     plt.title("Face Similarity Map (similar faces are positioned closer)", fontsize=10)
 
     for (x, y), img, label in zip(reduced, images, labels):
         thumb = img.copy()
-        thumb.thumbnail((20, 20))
-        ax.imshow(thumb, extent=(x, x+0.4, y, y+0.4))
+        thumb.thumbnail((40, 40))  # slightly larger now
+        ax.imshow(thumb, extent=(x, x + 0.05, y, y + 0.05))
         ax.text(x, y, label, fontsize=5)
+
 
     plt.axis("off")
     plt.savefig(output_file, bbox_inches="tight")
