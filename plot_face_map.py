@@ -99,31 +99,31 @@ def plot_faces_tsne(encodings, images, labels, output_file="map.png"):
     print(f"📊 Using perplexity = {perplexity}, for {len(encodings)} samples")
     
     # Generate 2D embedding using t-SNE
-    tsne = TSNE(n_components=2, perplexity=perplexity, random_state=42)
+    # Increase early_exaggeration to make clusters more distinct
+    tsne = TSNE(n_components=2, perplexity=perplexity, random_state=42, 
+                early_exaggeration=15, learning_rate=200)
     reduced = tsne.fit_transform(encodings)
     
     # Normalize to [0, 1]
     x_min, x_max = reduced.min(0), reduced.max(0)
     reduced = (reduced - x_min) / (x_max - x_min)
     
-    # Distribute points to avoid overlap
-    distributed = distribute_points(reduced, min_distance=0.08)
+    # Distribute points to avoid overlap with more aggressive spacing
+    distributed = distribute_points(reduced, min_distance=0.12, max_iterations=30)
     
-    # Create figure
-    plt.figure(figsize=(15, 15), dpi=150)
-    
-    # Define image size in the plot - smaller box size for smaller images
-    box_size = 0.04
-    label_offset = 0.025  # Distance below image for label
-    
-    # Add images to the plot
-    fig = plt.gcf()
+    # Create figure with a white background and no axes
+    plt.figure(figsize=(15, 15), dpi=150, facecolor='white')
     ax = plt.gca()
+    ax.set_axis_off()  # Remove all axes
     
-    # First plot the points
-    plt.scatter(distributed[:, 0], distributed[:, 1], alpha=0)
+    # Define image size and label parameters
+    box_size = 0.04  # Size of image
+    label_box_height = 0.02  # Height of label box
+    gap = 0.001  # Tiny gap between image and label
     
-    # Then add images
+    # Add images with labels directly underneath
+    fig = plt.gcf()
+    
     for i, ((x, y), img, label) in enumerate(zip(distributed, images, labels)):
         # Convert PIL Image to numpy array for matplotlib
         img_array = np.array(img)
@@ -131,19 +131,21 @@ def plot_faces_tsne(encodings, images, labels, output_file="map.png"):
         # Create an inset axes for the image
         image_ax = fig.add_axes([x, y, box_size, box_size], anchor='NW')
         image_ax.imshow(img_array)
-        image_ax.axis('off')
+        image_ax.axis('off')  # Turn off axes for each image
         
-        # Add label BELOW the image
-        ax.text(x + box_size/2, y - label_offset, label, 
-                fontsize=6, ha='center', va='top', color='black',
-                bbox=dict(facecolor='white', alpha=0.7, edgecolor='none', pad=1))
+        # Create another inset axes for the label directly beneath the image
+        # This creates a more controlled placement than using text()
+        label_ax = fig.add_axes([x, y - label_box_height - gap, box_size, label_box_height], anchor='NW')
+        label_ax.text(0.5, 0.5, label, ha='center', va='center', fontsize=7)
+        label_ax.axis('off')  # Hide the axes
+        label_ax.set_facecolor('white')  # White background for better visibility
     
     plt.title("Face Similarity Map (similar faces are positioned closer)", fontsize=14)
-    plt.axis('off')
+    plt.axis('off')  # Ensure axes are off
     plt.tight_layout()
     
-    # Save figure with high resolution
-    plt.savefig(output_file, bbox_inches="tight", dpi=200)
+    # Save figure with high resolution and white background
+    plt.savefig(output_file, bbox_inches="tight", dpi=200, facecolor='white')
     plt.close()
     print(f"✅ Map saved as: {output_file}")
 
