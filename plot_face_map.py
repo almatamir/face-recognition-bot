@@ -26,7 +26,7 @@ def load_all_encodings():
     # Add user-known faces (using placeholder image)
     for name, encoding in zip(known_face_names, known_face_encodings):
         encodings.append(encoding)
-        placeholder = Image.new("RGB", (100, 100), color=(100, 150, 200))
+        placeholder = Image.new("RGB", (40, 40), color=(100, 150, 200))
         images.append(placeholder)
         labels.append(name)
     
@@ -48,9 +48,8 @@ def load_all_encodings():
             try:
                 encodings.append(enc_list[i])
                 img = Image.open(img_paths[i]).convert("RGB")
-                print(f"Loaded {img_paths[i]}, size: {img.size}")
-                # Ensure consistent image size
-                img = img.resize((100, 100), Image.LANCZOS)
+                # Make images smaller - resize to 40x40
+                img = img.resize((40, 40), Image.LANCZOS)
                 images.append(img)
                 labels.append(f"{celeb}{i+1}")
             except Exception as e:
@@ -58,6 +57,36 @@ def load_all_encodings():
     
     print(f"✅ Loaded {len(encodings)} total face encodings")
     return np.array(encodings), images, labels
+
+def distribute_points(tsne_result, min_distance=0.05, max_iterations=20):
+    positions = tsne_result.copy()
+    n_points = positions.shape[0]
+
+    for _ in range(max_iterations):
+        moved = False
+        for i in range(n_points):
+            for j in range(i + 1, n_points):
+                diff = positions[i] - positions[j]
+                dist = np.linalg.norm(diff)
+
+                if dist < min_distance:
+                    if dist == 0:
+                        direction = np.random.rand(2)
+                    else:
+                        direction = diff / dist
+
+                    shift = (min_distance - dist) * 0.25  # soften repulsion
+                    positions[i] += direction * shift
+                    positions[j] -= direction * shift
+                    moved = True
+
+        # After one full iteration, optionally clip
+        positions = np.clip(positions, 0.01, 0.99)
+
+        if not moved:
+            break
+
+    return positions
 
 def plot_faces_tsne(encodings, images, labels, output_file="map.png"):
     """Create a t-SNE plot of face similarities with images displayed."""
@@ -77,35 +106,36 @@ def plot_faces_tsne(encodings, images, labels, output_file="map.png"):
     x_min, x_max = reduced.min(0), reduced.max(0)
     reduced = (reduced - x_min) / (x_max - x_min)
     
-    # Create large figure for better visibility
-    plt.figure(figsize=(12, 12), dpi=150)
+    # Distribute points to avoid overlap
+    distributed = distribute_points(reduced, min_distance=0.08)
     
-    # Create the main scatter plot to establish the axes
-    plt.scatter(reduced[:, 0], reduced[:, 1], alpha=0)
+    # Create figure
+    plt.figure(figsize=(15, 15), dpi=150)
     
-    # Define image size in the plot
-    box_size = 0.1
+    # Define image size in the plot - smaller box size for smaller images
+    box_size = 0.04
+    label_offset = 0.025  # Distance below image for label
     
     # Add images to the plot
     fig = plt.gcf()
     ax = plt.gca()
     
-    for i, ((x, y), img, label) in enumerate(zip(reduced, images, labels)):
+    # First plot the points
+    plt.scatter(distributed[:, 0], distributed[:, 1], alpha=0)
+    
+    # Then add images
+    for i, ((x, y), img, label) in enumerate(zip(distributed, images, labels)):
         # Convert PIL Image to numpy array for matplotlib
         img_array = np.array(img)
         
-        # Adjust position to prevent images from going off the edges
-        x_pos = max(0, min(x, 1 - box_size))
-        y_pos = max(0, min(y, 1 - box_size))
-        
         # Create an inset axes for the image
-        image_ax = fig.add_axes([x_pos, y_pos, box_size, box_size], anchor='NW')
+        image_ax = fig.add_axes([x, y, box_size, box_size], anchor='NW')
         image_ax.imshow(img_array)
         image_ax.axis('off')
         
-        # Add label below image
-        ax.text(x_pos + box_size/2, y_pos - 0.02, label, 
-                fontsize=8, ha='center', va='top', color='black',
+        # Add label BELOW the image
+        ax.text(x + box_size/2, y - label_offset, label, 
+                fontsize=6, ha='center', va='top', color='black',
                 bbox=dict(facecolor='white', alpha=0.7, edgecolor='none', pad=1))
     
     plt.title("Face Similarity Map (similar faces are positioned closer)", fontsize=14)
