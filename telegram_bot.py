@@ -53,10 +53,22 @@ async def handle_buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         uploaded_image_paths.clear()
         face_name_map.clear()
 
-        # Delete everything inside the temp folder
+        # Delete everything inside the temp folder, including subdirectories like face crops
         if os.path.exists("temp"):
             for filename in os.listdir("temp"):
                 file_path = os.path.join("temp", filename)
+                try:
+                    if os.path.isfile(file_path) or os.path.islink(file_path):
+                        os.unlink(file_path)
+                    elif os.path.isdir(file_path):
+                        shutil.rmtree(file_path)
+                except Exception as e:
+                    print(f"Error deleting {file_path}: {e}")
+
+        # Also clear any images in 'face_images' folder if it exists
+        if os.path.exists("face_images"):
+            for filename in os.listdir("face_images"):
+                file_path = os.path.join("face_images", filename)
                 try:
                     if os.path.isfile(file_path):
                         os.unlink(file_path)
@@ -75,6 +87,8 @@ async def handle_buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return ConversationHandler.END
 
+
+
         if len(face_name_map) < 2:
             await update.message.reply_text(
                 "📸 You need at least *2 named images* to create a similarity map. Try adding more using the *Add face* option!",
@@ -86,7 +100,7 @@ async def handle_buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         os.makedirs("temp", exist_ok=True)
         with open("temp/image_paths.txt", "w") as f:
             for name, path in face_name_map:
-                f.write(f"{name}|{path}")
+                f.write(f"{name}|{path}\n")
 
         if os.path.exists("map.png"):
             os.remove("map.png")
