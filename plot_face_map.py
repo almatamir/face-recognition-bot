@@ -15,8 +15,21 @@ def crop_face(image, encoding):
 
     for (top, right, bottom, left), enc in zip(face_locations, face_encodings):
         if np.linalg.norm(enc - encoding) < 0.6:
-            return image.crop((left, top, right, bottom))
+            # Add some padding around the face
+            height, width = bottom - top, right - left
+            padding_h = int(height * 0.3)
+            padding_w = int(width * 0.3)
+            
+            # Calculate new boundaries with padding
+            new_top = max(0, top - padding_h)
+            new_bottom = min(image.height, bottom + padding_h)
+            new_left = max(0, left - padding_w)
+            new_right = min(image.width, right + padding_w)
+            
+            # Crop with padding and return higher resolution image
+            return image.crop((new_left, new_top, new_right, new_bottom))
     return image
+
 def load_user_uploaded_faces():
     encodings = []
     images = []
@@ -111,24 +124,51 @@ def plot_faces_tsne(encodings, images, labels, output_file="map.png"):
 
     distributed = distribute_points(reduced, clusters)
 
-    plt.figure(figsize=(12, 12), dpi=150)
+    # Increase the figure size for a larger output image
+    plt.figure(figsize=(16, 16), dpi=180)  # Increased from 12x12, dpi 150
     fig = plt.gcf()
     ax = plt.gca()
     ax.set_axis_off()
 
-    box_size = 0.05
-    label_box_height = 0.02
+    # Increase the box size for larger face images
+    box_size = 0.09  # Increased from 0.05
+    label_box_height = 0.03  # Increased from 0.02
     gap = 0.001
 
-    for (x, y), img, label in zip(distributed, images, labels):
+    # Adjust the spacing to prevent overlap with larger boxes
+    positions = distributed.copy()
+    n_points = positions.shape[0]
+    spacing_factor = 1.1
+    
+    plt.figtext(0.02, 0.98, "Face Similarity Map (similar faces are positioned closer)", 
+                fontsize=14, fontweight='bold', ha='left', va='top',
+                bbox=dict(facecolor='white', alpha=0.8, edgecolor='black', boxstyle='round,pad=0.5'))
+
+    
+    # Spread points further apart to accommodate larger images
+    for i in range(n_points):
+        positions[i] = (positions[i] - 0.5) * spacing_factor + 0.5
+    
+    # Clip to ensure all points remain within bounds with padding
+    positions = np.clip(positions, 0.05 + box_size/2, 0.95 - box_size/2)
+
+    for (x, y), img, label in zip(positions, images, labels):
+        # Resize image to larger dimension while preserving aspect ratio
+        img = img.resize((80, 80), Image.LANCZOS)  # Increased from 40x40
         img_array = np.array(img)
-        image_ax = fig.add_axes([x, y, box_size, box_size], anchor='NW')
+        
+        # Center the image on the point coordinates
+        image_ax = fig.add_axes([x - box_size/2, y - box_size/2, box_size, box_size], anchor='NW')
         image_ax.imshow(img_array)
         image_ax.axis('off')
 
-        label_ax = fig.add_axes([x, y - label_box_height - gap, box_size, label_box_height], anchor='NW')
-        label_ax.text(0.5, 0.5, label, ha='center', va='center', fontsize=6,
-                      bbox=dict(facecolor='white', edgecolor='black', boxstyle='round,pad=0.2'))
+        # Add a border around the image
+        image_ax.patch.set_edgecolor('black')
+        image_ax.patch.set_linewidth(1)
+
+        label_ax = fig.add_axes([x - box_size/2, y - box_size/2 - label_box_height - gap, box_size, label_box_height], anchor='NW')
+        label_ax.text(0.5, 0.5, label, ha='center', va='center', fontsize=10,  # Increased font size from 6
+                      bbox=dict(facecolor='white', edgecolor='black', boxstyle='round,pad=0.3'))
         label_ax.axis('off')
 
     plt.tight_layout()
