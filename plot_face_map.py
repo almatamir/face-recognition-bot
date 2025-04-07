@@ -95,6 +95,7 @@ def distribute_points(tsne_result, clusters, min_distance=0.05, max_iterations=2
             break
     return positions
 
+
 def plot_faces_tsne(encodings, images, labels, output_file="map.png"):
     if len(encodings) < 2:
         print(f"❗ Need at least 2 faces to generate map (got {len(encodings)}).")
@@ -120,7 +121,7 @@ def plot_faces_tsne(encodings, images, labels, output_file="map.png"):
             centroid = np.mean(cluster_points, axis=0)
             for idx in np.where(clusters == cluster_id)[0]:
                 reduced[idx] = reduced[idx] * 0.3 + centroid * 0.7
-        reduced[idx] = reduced[idx] * 0.3 + centroid * 0.7  # Pull more strongly to cluster center
+            # REMOVED: The problematic line that was using idx outside its scope
 
     distributed = distribute_points(reduced, clusters)
 
@@ -175,7 +176,7 @@ def plot_faces_tsne(encodings, images, labels, output_file="map.png"):
     plt.savefig(output_file, bbox_inches='tight')
     plt.close()
     print(f"✅ Map saved to: {output_file}")
-
+    
 def main():
     print("🧠 Generating face map from user-uploaded images...")
     encs, imgs, labels = load_user_uploaded_faces()
