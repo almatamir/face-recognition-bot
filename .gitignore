@@ -1,5 +1,9 @@
 # Ignore virtual environment
 venv/
+venv39/
+__pycache__/
+*.pyc
+
 
 # Byte-compiled / cache
 __pycache__/

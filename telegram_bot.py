@@ -14,7 +14,8 @@ from telegram.ext import (
 load_dotenv()
 TOKEN = os.getenv("TELEGRAM_TOKEN")
 
-ASK_IMAGE, ASK_NAME, RECOGNIZE_IMAGE = range(3)
+ASK_IMAGE, ASK_NAME, RECOGNIZE_IMAGE, LOOKALIKE_IMAGE = range(4)
+
 
 known_face_encodings = []
 known_face_names = []
@@ -26,7 +27,9 @@ keyboard = [
     [KeyboardButton("Add face")],
     [KeyboardButton("Recognize faces")],
     [KeyboardButton("Reset faces")],
-    [KeyboardButton("Map")]
+    [KeyboardButton("Map")],
+    [KeyboardButton("List celebs")],
+    [KeyboardButton("Who is this most like?")]
 ]
 reply_markup = ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
 
@@ -42,6 +45,14 @@ async def handle_buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif text == "Recognize faces":
         await update.message.reply_text("🕵️‍♂️ Send me an image and I'll try to recognize who's in it.")
         return RECOGNIZE_IMAGE
+    
+    elif text == "Who is this most like?":
+        if not known_face_encodings:
+            await update.message.reply_text("🤔 I don't know any celebs yet! Add some first.")
+            return ConversationHandler.END
+        await update.message.reply_text("📸 Send me a photo with ONE face, and I'll tell you who you most look like.")
+        return LOOKALIKE_IMAGE
+
 
     elif text == "Reset faces":
         if not known_face_encodings and not uploaded_image_paths:
@@ -86,9 +97,6 @@ async def handle_buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 reply_markup=reply_markup
             )
             return ConversationHandler.END
-
-
-
         if len(face_name_map) < 2:
             await update.message.reply_text(
                 "📸 You need at least *2 named images* to create a similarity map. Try adding more using the *Add face* option!",
@@ -121,31 +129,16 @@ async def handle_buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         await update.message.reply_text("What would you like to do next?", reply_markup=reply_markup)
         return ConversationHandler.END
-
-        os.makedirs("temp", exist_ok=True)
-        with open("temp/image_paths.txt", "w") as f:
-            for name, path in face_name_map:
-                f.write(f"{name}|{path}\n")
-
-        if os.path.exists("map.png"):
-            os.remove("map.png")
-
-        await update.message.reply_text("🧠 Creating your face map... hang tight! 🗺️")
-
-        try:
-            from plot_face_map import load_user_uploaded_faces, plot_faces_tsne
-            encs, imgs, labels = load_user_uploaded_faces()
-            if len(encs) > 1:
-                plot_faces_tsne(encs, imgs, labels)
-                await update.message.reply_photo(photo=open("map.png", "rb"))
-                await update.message.reply_text("✅ Here's your face similarity map! Pretty cool, right? 😎")
-            else:
-                await update.message.reply_text("🚫 Not enough faces to generate a map. You need at least 2!", reply_markup=reply_markup)
-        except Exception as e:
-            await update.message.reply_text(f"⚠️ Oops, something went wrong: {e}", reply_markup=reply_markup)
-
-        await update.message.reply_text("What would you like to do next?", reply_markup=reply_markup)
+    
+    elif text == "List celebs":
+        if not known_face_names:
+            await update.message.reply_text("😢 You haven't added any celebs yet.", reply_markup=reply_markup)
+        else:
+            names = ", ".join(known_face_names)
+            count = len(known_face_names)
+            await update.message.reply_text(f"🌟 I have {count} celebs: {names}", reply_markup=reply_markup)
         return ConversationHandler.END
+
 
     return ConversationHandler.END
 
@@ -247,16 +240,51 @@ def annotate_faces(image_path, face_locations, names):
     image.save(output_path)
     return output_path
 
+async def handle_lookalike(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    image_path = await save_telegram_image(update)
+    image = face_recognition.load_image_file(image_path)
+    encodings = face_recognition.face_encodings(image)
+
+    if len(encodings) != 1:
+        await update.message.reply_text("❌ Please send an image with exactly ONE face.")
+        os.remove(image_path)
+        return ConversationHandler.END
+
+    encoding = encodings[0]
+    face_distances = face_recognition.face_distance(known_face_encodings, encoding)
+
+    if not face_distances.any():
+        await update.message.reply_text("😬 Something went wrong while comparing faces.")
+        os.remove(image_path)
+        return ConversationHandler.END
+
+    best_match_index = np.argmin(face_distances)
+    best_match_name = known_face_names[best_match_index]
+    similarity = 1 - face_distances[best_match_index]
+    similarity_percent = similarity * 100
+
+    await update.message.reply_text(
+        f"🧐 You most resemble *{best_match_name}* with a similarity of `{similarity_percent:.1f}%`",
+        parse_mode="Markdown",
+        reply_markup=reply_markup
+    )
+
+
+    os.remove(image_path)
+    return ConversationHandler.END
+
+
 def main():
     app = ApplicationBuilder().token(TOKEN).build()
     conv_handler = ConversationHandler(
         entry_points=[
-            MessageHandler(filters.TEXT & filters.Regex("^(Add face|Recognize faces|Reset faces|Map)$"), handle_buttons)
+            MessageHandler(filters.TEXT & filters.Regex("^(Add face|Recognize faces|Reset faces|Map|List celebs|Who is this most like\?)$"), handle_buttons)
         ],
         states={
             ASK_IMAGE: [MessageHandler(filters.PHOTO | filters.Document.IMAGE, add_face_step_1)],
             ASK_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_face_step_2)],
             RECOGNIZE_IMAGE: [MessageHandler(filters.PHOTO | filters.Document.IMAGE, recognize_faces)],
+            LOOKALIKE_IMAGE: [MessageHandler(filters.PHOTO | filters.Document.IMAGE, handle_lookalike)],
         },
         fallbacks=[CommandHandler("start", start)],
     )
