@@ -105,12 +105,20 @@ def plot_faces_tsne(encodings, images, labels, output_file="map.png"):
     print(f"🔍 Clusters found: {len(np.unique(clusters))}")
 
     tsne = TSNE(n_components=2, perplexity=min(30, len(encodings) - 1), random_state=42, init='random', learning_rate=200, max_iter=2000)
+    # Calculate cosine similarities (1 = same, 0 = orthogonal)
     similarities = 1 - cosine_distances(encodings)
 
-    # Make similar faces way more influential
-    enhanced_encodings = encodings * (np.power(similarities, 12).mean(axis=1)[:, np.newaxis] + 0.1)
+    # Use similarity-weighted average to enhance clusters
+    weights = np.power(similarities, 4)  # increase power to amplify closeness
+    np.fill_diagonal(weights, 0)  # ignore self-similarity
 
-    reduced = tsne.fit_transform(enhanced_encodings)
+    # Weighted embedding: each encoding pulled toward its similar neighbors
+    weighted_encodings = np.dot(weights, encodings) / (weights.sum(axis=1, keepdims=True) + 1e-8)
+    blended_encodings = (0.3 * encodings + 0.7 * weighted_encodings)  # blend original + cluster pull
+
+    # TSNE projection
+    reduced = tsne.fit_transform(blended_encodings)
+
     x_min, x_max = reduced.min(0), reduced.max(0)
     reduced = (reduced - x_min) / (x_max - x_min)
 
