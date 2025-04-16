@@ -50,22 +50,37 @@ async def handle_buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text
 
     # 1. Add a new face
+    text = update.message.text
+
     if text == "Add face":
-        await update.message.reply_text("📸 Please upload a photo with exactly ONE face.")
-        return ASK_IMAGE
+        # If a photo was uploaded earlier, jump straight to processing
+        if 'last_uploaded_image' in context.user_data:
+            return await add_face_step_1(update, context)
+        else:
+            await update.message.reply_text("📸 Please upload a photo with exactly ONE face.")
+            return ASK_IMAGE
 
-    # 2. Recognize known faces in uploaded image
     elif text == "Recognize faces":
-        await update.message.reply_text("🕵️‍♂️ Send me an image and I'll try to recognize who's in it.")
-        return RECOGNIZE_IMAGE
+        if not known_face_encodings:
+            await update.message.reply_text("⚠️ I don't know any faces yet. Add some first!", reply_markup=reply_markup)
+            return ConversationHandler.END
 
-    # 3. Lookalike feature — find closest known face
+        if 'last_uploaded_image' in context.user_data:
+            return await recognize_faces(update, context)
+        else:
+            await update.message.reply_text("🕵️‍♂️ Send me an image and I'll try to recognize who's in it.")
+            return RECOGNIZE_IMAGE
+
     elif text == "Who is this most like?":
         if not known_face_encodings:
             await update.message.reply_text("🤔 I don't know any celebs yet! Add some first.")
             return ConversationHandler.END
-        await update.message.reply_text("📸 Send me a photo with ONE face, and I'll tell you who you most look like.")
-        return LOOKALIKE_IMAGE
+
+        if 'last_uploaded_image' in context.user_data:
+            return await handle_lookalike(update, context)
+        else:
+            await update.message.reply_text("📸 Send me a photo with ONE face, and I'll tell you who you most look like.")
+            return LOOKALIKE_IMAGE
 
     # 4. Reset everything
     elif text == "Reset faces":
@@ -183,24 +198,23 @@ async def handle_buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # === Step 1: Add a face image ===
 async def add_face_step_1(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    
+    # Use saved image if it exists
     if 'last_uploaded_image' in context.user_data:
-        image_path = context.user_data.pop('last_uploaded_image')  # Get & remove it
-        # use it like in save_telegram_image()
-    else: 
+        image_path = context.user_data.pop('last_uploaded_image')
+    else:
         image_path = await save_telegram_image(update)
 
     image = face_recognition.load_image_file(image_path)
     encodings = face_recognition.face_encodings(image)
-    
+
     if len(encodings) != 1:
         os.remove(image_path)
         await update.message.reply_text("❌ Please upload an image with exactly ONE face.")
         return ASK_IMAGE
 
-    # Temporarily store the encoding for the user
     user_id = update.message.from_user.id
     user_face_encoding[user_id] = encodings[0]
+
     await update.message.reply_text("📝 Got it! What name should I remember this face by?")
     return ASK_NAME
 
@@ -225,13 +239,13 @@ async def recognize_faces(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not known_face_encodings:
         await update.message.reply_text("⚠️ I don't know any faces yet. Add some first!", reply_markup=reply_markup)
         return ConversationHandler.END
-    
+
+    # Use saved image if available
     if 'last_uploaded_image' in context.user_data:
-        image_path = context.user_data.pop('last_uploaded_image')  # Get & remove it
-        # use it like in save_telegram_image()
-    else: 
+        image_path = context.user_data.pop('last_uploaded_image')
+    else:
         image_path = await save_telegram_image(update)
-        
+
     image = face_recognition.load_image_file(image_path)
     face_locations = face_recognition.face_locations(image)
     face_encodings = face_recognition.face_encodings(image, face_locations)
@@ -242,7 +256,6 @@ async def recognize_faces(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return ConversationHandler.END
 
     names = []
-
     for face_encoding in face_encodings:
         matches = face_recognition.compare_faces(known_face_encodings, face_encoding, tolerance=0.6)
         face_distances = face_recognition.face_distance(known_face_encodings, face_encoding)
@@ -264,6 +277,7 @@ async def recognize_faces(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     os.remove(image_path)
     return ConversationHandler.END
+
 
 # === Save image sent via Telegram ===
 async def save_telegram_image(update: Update):
@@ -297,7 +311,11 @@ def annotate_faces(image_path, face_locations, names):
 
 # === Find best lookalike face ===
 async def handle_lookalike(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    image_path = await save_telegram_image(update)
+    if 'last_uploaded_image' in context.user_data:
+        image_path = context.user_data.pop('last_uploaded_image')
+    else:
+        image_path = await save_telegram_image(update)
+
     image = face_recognition.load_image_file(image_path)
     encodings = face_recognition.face_encodings(image)
 
@@ -319,35 +337,29 @@ async def handle_lookalike(update: Update, context: ContextTypes.DEFAULT_TYPE):
     similarity = 1 - face_distances[best_match_index]
     similarity_percent = similarity * 100
 
-    # Format reply
-    message = f"🧐 You most resemble *{best_match_name}* with a similarity of `{similarity_percent:.1f}%`"
+    await update.message.reply_text(
+        f"🧐 You most resemble *{best_match_name}* with a similarity of `{similarity_percent:.1f}%`",
+        parse_mode="Markdown",
+        reply_markup=reply_markup
+    )
 
-    # Find the first matching image path
+    # Try to send matching face image
     match_path = None
-    for name, path in reversed(face_name_map):  # reversed = most recent match first
+    for name, path in reversed(face_name_map):
         if name == best_match_name:
             match_path = path
             break
 
-    # Send text and image
-    await update.message.reply_text(message, parse_mode="Markdown")
-
     if match_path and os.path.exists(match_path):
         try:
             with open(match_path, "rb") as photo:
-                await update.message.reply_photo(
-                    photo=photo,
-                    caption=f"🧠 Matched with: *{best_match_name}*",
-                    parse_mode="Markdown"
-                )
+                await update.message.reply_photo(photo=photo, caption=f"🧠 Matched with: *{best_match_name}*", parse_mode="Markdown")
         except Exception as e:
             await update.message.reply_text(f"⚠️ Could not send image: {e}", reply_markup=reply_markup)
-        else:
-            await update.message.reply_text("⚠️ Couldn't find a photo of that person.", reply_markup=reply_markup)
-
 
     os.remove(image_path)
     return ConversationHandler.END
+
 
 async def handle_unexpected_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # Save the image like normal
@@ -364,7 +376,7 @@ async def handle_unexpected_photo(update: Update, context: ContextTypes.DEFAULT_
 
 async def handle_unexpected_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "🧭 Please use the buttons to tell me what to do.\nOptions like *Add face*, *Recognize faces*, or *Map* are just a tap away 👇",
+        "🧭 Please use the buttons to tell me what to do.\nOptions like *Instructions*, *Add face*, *Recognize faces*, or *Map* are just a tap away 👇",
         parse_mode="Markdown",
         reply_markup=reply_markup
     )
