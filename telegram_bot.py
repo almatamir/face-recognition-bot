@@ -7,6 +7,10 @@ import numpy as np
 import face_recognition
 from PIL import Image, ImageDraw
 from dotenv import load_dotenv
+import random
+from telegram import InputMediaPhoto
+
+
 
 # Telegram bot framework
 from telegram import Update, ReplyKeyboardMarkup, KeyboardButton
@@ -41,6 +45,7 @@ keyboard = [
     [KeyboardButton("Reset faces")],
     [KeyboardButton("Map")],
     [KeyboardButton("List celebs")],
+    [KeyboardButton("Similarity guess")],
     [KeyboardButton("Similar faces")],
     [KeyboardButton("Instructions")]
 ]
@@ -90,8 +95,7 @@ def load_celebs_from_directory():
                         celeb_face_names.append(name)
                         celeb_image_paths.append(filepath)
                         loaded_count += 1
-                    else:
-                        print(f"Warning: Skipping {filepath} - found {len(encodings)} faces instead of 1")
+                    
                 except Exception as e:
                     print(f"Error processing {filepath}: {e}")
     
@@ -224,6 +228,10 @@ async def handle_buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             message = f"🌟 You've uploaded {user_uploaded} celebs:\n{names}"
             await update.message.reply_text(message, reply_markup=reply_markup)
         return ConversationHandler.END
+    
+    elif text == "Similarity guess":
+        return await start_similarity_game(update, context)
+
         
     elif text == "Instructions":
         await update.message.reply_text(
@@ -238,6 +246,8 @@ async def handle_buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             🗺️ *Map* — Creates a similarity map of all added faces and celebs directory faces.
             
             📋 *List celebs* — Shows the celebs I currently know (both uploaded and from directory).
+            
+            :) *Similarity guess* — I will show you two celebs pictures, and you will guess their similarity!
             
             👯 *Similar faces* — Upload a face and I'll tell you which saved celeb you most look like.
 
@@ -488,9 +498,8 @@ async def handle_unexpected_photo(update: Update, context: ContextTypes.DEFAULT_
         parse_mode="Markdown",
         reply_markup=reply_markup
     )
-    
 async def handle_unexpected_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = update.message.text.strip().lower()
+    user_text = update.message.text.strip().lower()
 
     # Try to match text to known actions
     valid_actions = {
@@ -500,17 +509,95 @@ async def handle_unexpected_text(update: Update, context: ContextTypes.DEFAULT_T
         "map": "Map",
         "list celebs": "List celebs",
         "similar faces": "Similar faces",
-        "instructions": "Instructions"
+        "instructions": "Instructions",
+        "similarity guess": "Similarity guess"  # ← make sure this is included
     }
 
-    matched = valid_actions.get(text)
+    matched = valid_actions.get(user_text)
     if matched:
-        update.message.text = matched  # Pretend it's a button press
-        return await handle_buttons(update, context)
+        # Create a fake message with the corrected text
+        class FakeMessage:
+            def __init__(self, text, original):
+                self.text = text
+                self.chat = original.chat
+                self.from_user = original.from_user
+                self.reply_text = original.reply_text
+                self.reply_photo = original.reply_photo
+                self.reply_media_group = original.reply_media_group  # 👈 add this
+                self.photo = original.photo
+                self.document = original.document
 
-    # If no match, just ignore without repeating the same instruction message
+
+        fake_update = Update(update.update_id, message=FakeMessage(matched, update.message))
+        return await handle_buttons(fake_update, context)
+
+    # If no match, suggest using a button
+    await update.message.reply_text(
+        "🤖 I didn’t understand that. Please choose an option using the buttons below 👇",
+        reply_markup=reply_markup
+    )
     return
 
+
+
+# === Start Similarity Game ===
+async def start_similarity_game(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    # Combine known faces
+    all_faces = face_name_map + list(zip(celeb_face_names, celeb_image_paths))
+    if len(all_faces) < 2:
+        await update.message.reply_text("❌ Not enough faces to play. Add more first.", reply_markup=reply_markup)
+        return
+
+    # Pick 2 random face images
+    selected = random.sample(all_faces, 2)
+    name1, path1 = selected[0]
+    name2, path2 = selected[1]
+
+    # Load encodings
+    encoding1 = face_recognition.face_encodings(face_recognition.load_image_file(path1))[0]
+    encoding2 = face_recognition.face_encodings(face_recognition.load_image_file(path2))[0]
+
+    # Compute similarity
+    distance = np.linalg.norm(encoding1 - encoding2)
+    similarity = (1 - distance) * 100  # Convert to percentage
+    similarity = round(similarity, 1)
+
+    # Save to user_data
+    context.user_data['similarity_game'] = {
+        'similarity': similarity,
+        'images': [path1, path2]
+    }
+
+    # Send both images
+    media_group = [
+        InputMediaPhoto(open(path1, 'rb'), caption=""),
+        InputMediaPhoto(open(path2, 'rb'), caption="")
+    ]
+    await update.message.reply_media_group(media_group)
+    await update.message.reply_text("🎯 How similar are these two faces? Guess the percentage (0–100)")
+
+# === Handle Guess ===
+async def handle_similarity_guess(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if 'similarity_game' not in context.user_data:
+        await update.message.reply_text("ℹ️ Start a similarity game first by tapping *Play similarity*.", parse_mode="Markdown", reply_markup=reply_markup)
+        return
+
+    try:
+        guess = float(update.message.text.strip())
+    except ValueError:
+        await update.message.reply_text("❌ Please enter a number between 0 and 100.")
+        return
+
+    real_value = context.user_data['similarity_game']['similarity']
+    diff = abs(real_value - guess)
+
+    if diff <= 1:
+        await update.message.reply_text(f"🎉 Spot on! The actual similarity was {real_value:.1f}%", reply_markup=reply_markup)
+        del context.user_data['similarity_game']
+    elif guess < real_value:
+        await update.message.reply_text("🔼 Too low! Try a higher number.")
+    else:
+        await update.message.reply_text("🔽 Too high! Try a lower number.")
 
 
 # === Main entry point ===
@@ -542,12 +629,17 @@ def main():
     },
     fallbacks=[CommandHandler("start", start)],
 )
-
-
     app.add_handler(CommandHandler("start", start))
     app.add_handler(conv_handler)
+
+    # Specific handlers FIRST
+    app.add_handler(MessageHandler(filters.Regex(r"^\s*[0-9]+(\.[0-9]+)?\s*$"), handle_similarity_guess))
+    app.add_handler(MessageHandler(filters.TEXT & filters.Regex("^(Similarity guess)$"), start_similarity_game))
+
+    # Fallbacks LAST
     app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, handle_unexpected_photo))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_unexpected_text))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_unexpected_text))  # <== LAST!
+
 
     # Load celebs on startup
     print("🤖 Loading celebs from directory...")
