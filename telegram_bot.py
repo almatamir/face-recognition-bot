@@ -29,6 +29,11 @@ user_face_encoding = {}         # Temporarily stores a user's latest encoding
 uploaded_image_paths = []       # Stores paths to saved user images
 face_name_map = []              # (name, image path) tuples for generating maps
 
+# === Additional structures for celebs directory ===
+celeb_face_encodings = []       # Face vectors for celebs from directory
+celeb_face_names = []           # Names of celebs from directory
+celeb_image_paths = []          # Paths to celebs directory images
+
 # === Custom Keyboard Buttons ===
 keyboard = [
     [KeyboardButton("Add face")],
@@ -36,13 +41,67 @@ keyboard = [
     [KeyboardButton("Reset faces")],
     [KeyboardButton("Map")],
     [KeyboardButton("List celebs")],
-    [KeyboardButton("Who is this most like?")],
+    [KeyboardButton("Similar faces")],
     [KeyboardButton("Instructions")]
 ]
 reply_markup = ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
+def load_celebs_from_directory():
+    celebs_dir = "celebs"
+    if not os.path.exists(celebs_dir):
+        print(f"Warning: Celebs directory '{celebs_dir}' not found. Creating it.")
+        os.makedirs(celebs_dir, exist_ok=True)
+        return False
+    
+    # Clear existing celebs data
+    celeb_face_encodings.clear()
+    celeb_face_names.clear()
+    celeb_image_paths.clear()
+    
+    loaded_count = 0
+    
+    # Use a counter for each directory to number the faces
+    dir_counters = {}
+    
+    # Walk through all subdirectories
+    for root, dirs, files in os.walk(celebs_dir):
+        # Get the directory name (which should be the celeb category)
+        dir_name = os.path.basename(root)
+        if dir_name == celebs_dir:  # Skip the root celebs directory itself
+            continue
+            
+        # Initialize counter for this directory if needed
+        if dir_name not in dir_counters:
+            dir_counters[dir_name] = 1
+            
+        for filename in files:
+            if filename.lower().endswith(('.png', '.jpg', '.jpeg')):
+                filepath = os.path.join(root, filename)
+                try:
+                    # Use directory name and number for the celebrity name
+                    name = f"{dir_name} {dir_counters[dir_name]}"
+                    dir_counters[dir_name] += 1
+                    
+                    # Load and encode face
+                    image = face_recognition.load_image_file(filepath)
+                    encodings = face_recognition.face_encodings(image)
+                    
+                    if len(encodings) == 1:
+                        celeb_face_encodings.append(encodings[0])
+                        celeb_face_names.append(name)
+                        celeb_image_paths.append(filepath)
+                        loaded_count += 1
+                    else:
+                        print(f"Warning: Skipping {filepath} - found {len(encodings)} faces instead of 1")
+                except Exception as e:
+                    print(f"Error processing {filepath}: {e}")
+    
+    print(f"Loaded {loaded_count} celebs from directory")
+    return loaded_count > 0
 
 # === /start command ===
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    # Load celebs from directory on start
+    load_celebs_from_directory()
     await update.message.reply_text("👋 Hi! What would you like to do?", reply_markup=reply_markup)
 
 # === Button Handling Logic ===
@@ -61,7 +120,11 @@ async def handle_buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return ASK_IMAGE
 
     elif text == "Recognize faces":
-        if not known_face_encodings:
+        # Combine user-uploaded faces and celebs directory faces
+        all_encodings = known_face_encodings + celeb_face_encodings
+        all_names = known_face_names + celeb_face_names
+        
+        if not all_encodings:
             await update.message.reply_text("⚠️ I don't know any faces yet. Add some first!", reply_markup=reply_markup)
             return ConversationHandler.END
 
@@ -71,11 +134,8 @@ async def handle_buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text("🕵️‍♂️ Send me an image and I'll try to recognize who's in it.")
             return RECOGNIZE_IMAGE
 
-    elif text == "Who is this most like?":
-        if not known_face_encodings:
-            await update.message.reply_text("🤔 I don't know any celebs yet! Add some first.")
-            return ConversationHandler.END
-
+    elif text == "Similar faces":
+        # We'll always have directory celebs available, so no need to check
         if 'last_uploaded_image' in context.user_data:
             return await handle_lookalike(update, context)
         else:
@@ -116,6 +176,9 @@ async def handle_buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 except Exception as e:
                     print(f"Error deleting {file_path}: {e}")
 
+        # Reload celebs from directory
+        load_celebs_from_directory()
+
         await update.message.reply_text("✅ All saved faces and images have been completely cleared.", reply_markup=reply_markup)
         return ConversationHandler.END
 
@@ -150,32 +213,35 @@ async def handle_buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         
         return ConversationHandler.END
     # 6. List all saved celeb names
+
     elif text == "List celebs":
-        if not known_face_names:
+        user_uploaded = len(known_face_names)
+        
+        if user_uploaded == 0:
             await update.message.reply_text("😢 You haven't added any celebs yet.", reply_markup=reply_markup)
         else:
             names = ", ".join(known_face_names)
-            count = len(known_face_names)
-            await update.message.reply_text(f"🌟 I have {count} celebs:\n{names}\n", reply_markup=reply_markup)
+            message = f"🌟 You've uploaded {user_uploaded} celebs:\n{names}"
+            await update.message.reply_text(message, reply_markup=reply_markup)
         return ConversationHandler.END
-    
+        
     elif text == "Instructions":
         await update.message.reply_text(
                         """🧠 *What I Can Do*:
 
             📸 *Add face* — Upload a photo with one face and give it a name so I can remember it.
 
-            🕵️ *Recognize faces* — Upload a group photo and I’ll label any faces I recognize.
+            🕵️ *Recognize faces* — Upload a group photo and I'll label any faces I recognize.
             
             🧹 *Reset faces* — Clears all saved faces.
             
             🗺️ *Map* — Creates a similarity map of all added faces and celebs directory faces.
             
-            📋 *List celebs* — Shows the celebs I currently know that you uploaded.
+            📋 *List celebs* — Shows the celebs I currently know (both uploaded and from directory).
             
-            👯 *Who is this most like?* — Upload a face and I’ll tell you which saved celeb you most look like.
+            👯 *Similar faces* — Upload a face and I'll tell you which saved celeb you most look like.
 
-            📖 *Instructions* — You’re reading them 😉
+            📖 *Instructions* — You're reading them 😉
             """,
             parse_mode="Markdown",
             reply_markup=reply_markup
@@ -225,7 +291,11 @@ async def add_face_step_2(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # === Recognize known faces in uploaded photo ===
 async def recognize_faces(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not known_face_encodings:
+    # Combine user-uploaded faces and celebs directory faces
+    all_encodings = known_face_encodings + celeb_face_encodings
+    all_names = known_face_names + celeb_face_names
+    
+    if not all_encodings:
         await update.message.reply_text("⚠️ I don't know any faces yet. Add some first!", reply_markup=reply_markup)
         return ConversationHandler.END
 
@@ -246,18 +316,18 @@ async def recognize_faces(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     names = []
     for face_encoding in face_encodings:
-        matches = face_recognition.compare_faces(known_face_encodings, face_encoding, tolerance=0.6)
-        face_distances = face_recognition.face_distance(known_face_encodings, face_encoding)
+        matches = face_recognition.compare_faces(all_encodings, face_encoding, tolerance=0.6)
+        face_distances = face_recognition.face_distance(all_encodings, face_encoding)
 
         if any(matches):
             best_match_index = np.argmin(face_distances)
-            matched_name = known_face_names[best_match_index]
+            matched_name = all_names[best_match_index]
             names.append(matched_name)
         else:
             names.append("Unknown")
 
     if all(n == "Unknown" for n in names):
-        await update.message.reply_text("🤷 I don’t recognize anyone in this image.", reply_markup=reply_markup)
+        await update.message.reply_text("🤷 I don't recognize anyone in this image.", reply_markup=reply_markup)
     else:
         annotated_path = annotate_faces(image_path, face_locations, names)
         await update.message.reply_photo(photo=open(annotated_path, 'rb'))
@@ -291,15 +361,49 @@ async def save_telegram_image(update: Update):
 def annotate_faces(image_path, face_locations, names):
     image = Image.open(image_path)
     draw = ImageDraw.Draw(image)
+    
+    # Add font with a larger size
+    try:
+        from PIL import ImageFont
+        # Try to use a common font that would be available on most systems
+        font = ImageFont.truetype("Arial.ttf", 24)  # Size 24 should be much larger
+    except Exception:
+        # Fallback to default font if unable to load Arial
+        font = None
+    
     for (top, right, bottom, left), name in zip(face_locations, names):
-        draw.rectangle(((left, top), (right, bottom)), outline="blue", width=2)
-        draw.text((left + 5, bottom + 5), name, fill="blue")
+        # Draw the rectangle around the face
+        draw.rectangle(((left, top), (right, bottom)), outline="blue", width=3)  # Increased outline width to 3
+        
+        # Draw text with the larger font
+        text_position = (left + 5, bottom + 5)
+        draw.text(text_position, name, fill="blue", font=font)
+        
+        # Optionally add a background for better readability
+        # text_width, text_height = draw.textsize(name, font=font)
+        # draw.rectangle(((left + 5, bottom + 5), (left + 5 + text_width, bottom + 5 + text_height)), fill="white")
+        # draw.text(text_position, name, fill="blue", font=font)
+    
     output_path = f"temp/annotated_{uuid.uuid4()}.jpg"
     image.save(output_path)
     return output_path
 
 # === Find best lookalike face ===
 async def handle_lookalike(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    # Make sure celebs are loaded
+    if not celeb_face_encodings and not known_face_encodings:
+        # Try to load celebs from directory first
+        load_celebs_from_directory()
+        
+        # If still no celebs, inform the user but handle gracefully
+        if not celeb_face_encodings:
+            await update.message.reply_text(
+                "⚠️ I don't have any celebrity faces to compare with. Please check that the celebs directory contains images.", 
+                reply_markup=reply_markup
+            )
+            return ConversationHandler.END
+    
+    # Get the image
     if 'last_uploaded_image' in context.user_data:
         image_path = context.user_data.pop('last_uploaded_image')
     else:
@@ -314,37 +418,59 @@ async def handle_lookalike(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return ConversationHandler.END
 
     encoding = encodings[0]
-    face_distances = face_recognition.face_distance(known_face_encodings, encoding)
+    
+    # Combine user-uploaded faces and celebs directory faces
+    all_encodings = known_face_encodings + celeb_face_encodings
+    all_names = known_face_names + celeb_face_names
+    all_paths = [path for _, path in face_name_map] + celeb_image_paths
+    
+    face_distances = face_recognition.face_distance(all_encodings, encoding)
 
     if not face_distances.any():
         await update.message.reply_text("😬 Something went wrong while comparing faces.")
         os.remove(image_path)
         return ConversationHandler.END
 
-    best_match_index = np.argmin(face_distances)
-    best_match_name = known_face_names[best_match_index]
-    similarity = 1 - face_distances[best_match_index]
-    similarity_percent = similarity * 100
-
-    await update.message.reply_text(
-        f"🧐 You most resemble *{best_match_name}* with a similarity of `{similarity_percent:.1f}%`",
-        parse_mode="Markdown",
-        reply_markup=reply_markup
-    )
-
-    # Try to send matching face image
-    match_path = None
-    for name, path in reversed(face_name_map):
-        if name == best_match_name:
-            match_path = path
-            break
-
-    if match_path and os.path.exists(match_path):
+    # Get the top 3 matches (or fewer if not enough faces)
+    num_matches = min(3, len(face_distances))
+    top_indices = np.argsort(face_distances)[:num_matches]
+    
+    results = []
+    for idx in top_indices:
+        match_name = all_names[idx]
+        similarity = 1 - face_distances[idx]
+        similarity_percent = similarity * 100
+        match_path = all_paths[idx] if idx < len(all_paths) else None
+        
+        results.append({
+            "name": match_name, 
+            "similarity": similarity, 
+            "percent": similarity_percent,
+            "path": match_path
+        })
+    
+    # Create message with top matches
+    message = "🔍 *Top face matches:*\n\n"
+    for i, match in enumerate(results):
+        message += f"{i+1}. *{match['name']}* - `{match['percent']:.1f}%`\n"
+    
+    await update.message.reply_text(message, parse_mode="Markdown")
+    
+    # Send the best match image if available
+    best_match = results[0]
+    if best_match["path"] and os.path.exists(best_match["path"]):
         try:
-            with open(match_path, "rb") as photo:
-                await update.message.reply_photo(photo=photo, caption=f"🧠 Matched with: *{best_match_name}*", parse_mode="Markdown")
+            with open(best_match["path"], "rb") as photo:
+                await update.message.reply_photo(
+                    photo=photo, 
+                    caption=f"🏆 Best match: *{best_match['name']}* with `{best_match['percent']:.1f}%` similarity", 
+                    parse_mode="Markdown",
+                    reply_markup=reply_markup
+                )
         except Exception as e:
             await update.message.reply_text(f"⚠️ Could not send image: {e}", reply_markup=reply_markup)
+    else:
+        await update.message.reply_text("", reply_markup=reply_markup)
 
     os.remove(image_path)
     return ConversationHandler.END
@@ -358,17 +484,33 @@ async def handle_unexpected_photo(update: Update, context: ContextTypes.DEFAULT_
     context.user_data['last_uploaded_image'] = image_path
 
     await update.message.reply_text(
-        "📸 I got your photo!\nNow please select an action like *Add face*, *Recognize faces*, or *Who is this most like?*",
+        "📸 I got your photo!\nNow please select an action like *Add face*, *Recognize faces*, or *Similar faces*",
         parse_mode="Markdown",
         reply_markup=reply_markup
     )
-
+    
 async def handle_unexpected_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "🧭 Please use the buttons to tell me what to do.\nOptions like *Instructions*, *Add face*, *Recognize faces*, or *Map* are just a tap away 👇",
-        parse_mode="Markdown",
-        reply_markup=reply_markup
-    )
+    text = update.message.text.strip().lower()
+
+    # Try to match text to known actions
+    valid_actions = {
+        "add face": "Add face",
+        "recognize faces": "Recognize faces",
+        "reset faces": "Reset faces",
+        "map": "Map",
+        "list celebs": "List celebs",
+        "similar faces": "Similar faces",
+        "instructions": "Instructions"
+    }
+
+    matched = valid_actions.get(text)
+    if matched:
+        update.message.text = matched  # Pretend it's a button press
+        return await handle_buttons(update, context)
+
+    # If no match, just ignore without repeating the same instruction message
+    return
+
 
 
 # === Main entry point ===
@@ -377,22 +519,42 @@ def main():
 
     # Define how the conversation flows
     conv_handler = ConversationHandler(
-        entry_points=[
-            MessageHandler(filters.TEXT & filters.Regex("^(Add face|Recognize faces|Reset faces|Map|List celebs|Who is this most like\\?|Instructions)$"), handle_buttons)
+    entry_points=[
+        MessageHandler(filters.TEXT & filters.Regex("^(Add face|Recognize faces|Reset faces|Map|List celebs|Similar faces|Instructions)$"), handle_buttons)
+    ],
+    states={
+        ASK_IMAGE: [
+            MessageHandler(filters.PHOTO | filters.Document.IMAGE, add_face_step_1),
+            MessageHandler(filters.TEXT, handle_buttons),  # <- allow buttons here
         ],
-        states={
-            ASK_IMAGE: [MessageHandler(filters.PHOTO | filters.Document.IMAGE, add_face_step_1)],
-            ASK_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_face_step_2)],
-            RECOGNIZE_IMAGE: [MessageHandler(filters.PHOTO | filters.Document.IMAGE, recognize_faces)],
-            LOOKALIKE_IMAGE: [MessageHandler(filters.PHOTO | filters.Document.IMAGE, handle_lookalike)],
-        },
-        fallbacks=[CommandHandler("start", start)],
-    )
+        ASK_NAME: [
+            MessageHandler(filters.TEXT & ~filters.COMMAND, add_face_step_2),
+            MessageHandler(filters.TEXT, handle_buttons),  # <- allow fallback during naming
+        ],
+        RECOGNIZE_IMAGE: [
+            MessageHandler(filters.PHOTO | filters.Document.IMAGE, recognize_faces),
+            MessageHandler(filters.TEXT, handle_buttons),  # <- allow typed buttons like "List celebs"
+        ],
+        LOOKALIKE_IMAGE: [
+            MessageHandler(filters.PHOTO | filters.Document.IMAGE, handle_lookalike),
+            MessageHandler(filters.TEXT, handle_buttons),  # <- same here
+        ],
+    },
+    fallbacks=[CommandHandler("start", start)],
+)
+
 
     app.add_handler(CommandHandler("start", start))
     app.add_handler(conv_handler)
     app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, handle_unexpected_photo))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_unexpected_text))
+
+    # Load celebs on startup
+    print("🤖 Loading celebs from directory...")
+    if load_celebs_from_directory():
+        print(f"✅ Loaded {len(celeb_face_names)} celebs from directory")
+    else:
+        print("⚠️ No celebs loaded from directory")
 
     print("🤖 Bot is running... Press Ctrl+C to stop.")
     app.run_polling()

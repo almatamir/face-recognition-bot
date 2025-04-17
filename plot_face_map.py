@@ -208,7 +208,6 @@ def distribute_points(tsne_result, clusters, min_density_distance=0.08, max_iter
             break
     
     return positions, sizes
-
 def plot_faces_tsne(encodings, images, labels, original_paths, output_file="map.png"):
     """Plot faces in a 2D space using t-SNE with dynamic sizing and numbered labels."""
     if len(encodings) < 2:
@@ -275,8 +274,8 @@ def plot_faces_tsne(encodings, images, labels, original_paths, output_file="map.
     ax = plt.gca()
     ax.set_axis_off()
     
-    # Increased base box size for larger images overall
-    base_box_size = 0.045
+    # CHANGE 1: Reduce base box size to make images smaller
+    base_box_size = 0.035  # Reduced from 0.045
     base_label_height = 0.022
     gap = 0.002
 
@@ -291,8 +290,8 @@ def plot_faces_tsne(encodings, images, labels, original_paths, output_file="map.
         box_size = base_box_size * size_factor
         label_box_height = base_label_height * size_factor
         
-        # Dynamic image size - with higher minimum size
-        img_size = max(40, int(48 * size_factor))
+        # CHANGE 2: Make image size smaller
+        img_size = max(32, int(40 * size_factor))  # Reduced from max(40, int(48 * size_factor))
         img = img.resize((img_size, img_size), Image.LANCZOS)
         img_array = np.array(img)
         
@@ -301,9 +300,9 @@ def plot_faces_tsne(encodings, images, labels, original_paths, output_file="map.
         image_ax.imshow(img_array)
         image_ax.axis('off')
 
-        # Add a border around the image
+        # CHANGE 3: Add a thicker, more distinct black border around the image
         image_ax.patch.set_edgecolor('black')
-        image_ax.patch.set_linewidth(1)
+        image_ax.patch.set_linewidth(2)  # Increased from 1 to 2 for a more visible border
 
         # Scale font size with image size - with higher minimum
         font_size = max(7, 8 * size_factor)
