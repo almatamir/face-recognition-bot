@@ -121,45 +121,34 @@ async def handle_buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # 5. Generate face similarity map
     elif text == "Map":
-        if len(face_name_map) == 0:
-            await update.message.reply_text("❗ You haven't added any faces yet.", parse_mode="Markdown", reply_markup=reply_markup)
-            return ConversationHandler.END
-        if len(face_name_map) < 2:
-            #await update.message.reply_text("📸 Add at least 2 named images to create a map.", "✨ Tip: The more faces you add, the more accurate and meaningful the map becomes!", parse_mode="Markdown", reply_markup=reply_markup)
-            await update.message.reply_text(
-                "📸 Add at least 2 named images to create a map.\n\n"
-                "✨ Tip: The more faces you add, the more accurate and meaningful the map becomes!",
-                parse_mode="Markdown",
-                reply_markup=reply_markup
-            )
-
-            return ConversationHandler.END
-
-        # Write image paths for TSNE mapping
+        # Create temp directory if it doesn't exist
         os.makedirs("temp", exist_ok=True)
+        
+        # Write image paths for user-uploaded faces (even if empty)
         with open("temp/image_paths.txt", "w") as f:
             for name, path in face_name_map:
                 f.write(f"{name}|{path}\n")
-
+        
+        # Remove old map if it exists
         if os.path.exists("map.png"):
             os.remove("map.png")
-
+        
         await update.message.reply_text("🧠 Creating your face map... hang tight! 🗺️")
-
+        
         try:
-            from plot_face_map import load_user_uploaded_faces, plot_faces_tsne
-            encs, imgs, labels = load_user_uploaded_faces()
-            if len(encs) > 1:
-                plot_faces_tsne(encs, imgs, labels)
+            # Import the updated mapping function
+            from plot_face_map import generate_combined_map
+            
+            # Generate the map - this should work with either user faces, celeb faces, or both
+            if generate_combined_map("map.png", "celebs"):
                 await update.message.reply_photo(photo=open("map.png", "rb"))
                 await update.message.reply_text("✅ Here's your face similarity map!")
             else:
-                await update.message.reply_text("🚫 Not enough faces to generate a map.", reply_markup=reply_markup)
+                await update.message.reply_text("🚫 Not enough faces found to generate a map. Please add some faces first.", reply_markup=reply_markup)
         except Exception as e:
             await update.message.reply_text(f"⚠️ Oops, something went wrong: {e}", reply_markup=reply_markup)
-
+        
         return ConversationHandler.END
-
     # 6. List all saved celeb names
     elif text == "List celebs":
         if not known_face_names:
@@ -177,14 +166,14 @@ async def handle_buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             📸 *Add face* — Upload a photo with one face and give it a name so I can remember it.
 
             🕵️ *Recognize faces* — Upload a group photo and I’ll label any faces I recognize.
-
-            👯 *Who is this most like?* — Upload a face and I’ll tell you which saved celeb you most look like.
-
-            🗺️ *Map* — Creates a similarity map of all added faces (better with 3+).
-
-            📋 *List celebs* — Shows you who I currently know.
-
+            
             🧹 *Reset faces* — Clears all saved faces.
+            
+            🗺️ *Map* — Creates a similarity map of all added faces and celebs directory faces.
+            
+            📋 *List celebs* — Shows the celebs I currently know that you uploaded.
+            
+            👯 *Who is this most like?* — Upload a face and I’ll tell you which saved celeb you most look like.
 
             📖 *Instructions* — You’re reading them 😉
             """,
